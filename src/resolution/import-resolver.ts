@@ -1673,6 +1673,21 @@ function resolvePythonFromImport(
   imports: ImportMapping[],
   context: ResolutionContext
 ): ResolvedRef | null {
+  // An unindented definition in this file rebinds the name. An indented one is
+  // nested or an `except ImportError` fallback, so the import still wins.
+  // shortcut: assumes the definition follows the import, revisit if ImportMapping gains line numbers.
+  if (
+    ref.referenceKind !== 'imports' &&
+    context.getNodesInFile(ref.filePath).some(
+      (n) =>
+        n.name === ref.referenceName &&
+        n.startColumn === 0 &&
+        (n.kind === 'function' || n.kind === 'class' || n.kind === 'variable' || n.kind === 'constant')
+    )
+  ) {
+    return null;
+  }
+
   for (const imp of imports) {
     if (imp.isNamespace || imp.localName !== ref.referenceName) continue;
 

@@ -189,4 +189,30 @@ describe('Python `from X import Y` binds to X, not a same-named symbol (#36)', (
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ['later top-level def', 'from rules import label\n\ndef label():\n    return 2\n', 'gate.py'],
+    ['nested def', 'from rules import label\n\ndef outer():\n    def label():\n        return 2\n    return 3\n', 'rules.py'],
+    ['except ImportError fallback', 'try:\n    from rules import label\nexcept ImportError:\n    def label():\n        return 2\n', 'rules.py'],
+  ])('local shadowing: %s', async (_name, header, target) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-36-'));
+    let graph: CodeGraph | undefined;
+    try {
+      for (const f of ['rules.py', 'archive.py']) fs.writeFileSync(path.join(dir, f), 'def label():\n    return 1\n');
+      fs.writeFileSync(path.join(dir, 'gate.py'), `${header}\ndef render():\n    return label()\n`);
+      graph = await CodeGraph.init(dir, { index: true });
+
+      const targetFiles = async (id: string, kind: string) => {
+        const edges = (await graph!.getOutgoingEdges(id)).filter((e) => e.kind === kind);
+        return Promise.all(edges.map(async (e) => (await graph!.getNode(e.target))?.filePath));
+      };
+      const render = (await graph.getNodesByKind('function')).find((n) => n.name === 'render')!;
+      const file = (await graph.getNodesByKind('file')).find((n) => n.filePath === 'gate.py')!;
+      expect(await targetFiles(render.id, 'calls')).toEqual([target]);
+      expect(await targetFiles(file.id, 'imports')).toEqual(['rules.py']);
+    } finally {
+      graph?.destroy();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
